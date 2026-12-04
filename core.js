@@ -2,7 +2,7 @@
 // 이 파일은 따로 깔아 쓰는 확장과 묶음 안의 기능이 글자 하나까지 같은 것을 쓴다(한쪽만 고치면 어긋나므로 고친 뒤 다른 쪽에 그대로 복사).
 //   그래서 실리태번 모듈을 직접 불러오지 않는다(폴더 깊이가 달라 경로가 다르다): 쓰는 쪽이 createPresetStamp 에 넘겨준다. 설정 칸 · 켜고 끄기는 쓰는 쪽 몫.
 // 기록: message.extra.preset_stamp 와 swipe_info[n].extra.preset_stamp (실리태번이 스와이프를 오갈 때 extra 를 같이 옮김)
-//   { model, api, preset, profile?, context?, instruct?, sysprompt?, at, via }
+//   { model, api, preset, profile?, endpoint?, context?, instruct?, sysprompt?, at, via }
 //   via: 'gen' 생성 시작 때 · 'cut' /cut → /sendas 로 옮긴 답(원래 도장 이어받음) · 'quiet' /gen → /sendas
 // 스와이프 · 이어 쓰기가 오류로 끊겨 '답 받음' 신호가 없을 때도 생성이 끝난 뒤 찍음, 새 스와이프는 물려받은 도장을 뗌
 // 생성 중에 채팅을 옮겨 답이 나중에(다른 확장이 대신 받아) 붙어도, 채팅마다 기억한 시작 도장을 생성 시각으로 짝지어 찍음
@@ -11,8 +11,13 @@
 //   생성 도장과는 다른 칸이라 위의 도장 규칙(이어받기 · 떼기)과 얽히지 않음. 번역문(extra.display_text)이 붙어 있는 판에서만 보임
 // 알림에 보일 것은 extension_settings.presetStamp.show
 
+/** 채팅 밖에 둔 답(보관한 답 등)을 보여 달라는 신호: detail = { message, swipe: 그 판 번호 } */
+export const SAVED_STAMP_EVENT = 'preset-stamp:show-saved';
+/** 켜져 있는 동안 body 에 붙는 이름: 다른 화면이 답 이름을 누를 수 있게 그릴지 여기서 앎 */
+export const STAMP_ON_CLASS = 'preset-stamp-on';
+
 /** 알림에 보일 정보의 칸 이름과 화면 글(설정 칸을 그릴 때 씀) */
-export const SHOW_ROWS = [['model', '모델'], ['api', '연결 종류 (openai · vertexai 등)'], ['profile', '연결 프로필'], ['preset', '프리셋'], ['templates', '텍스트 완성 템플릿 (컨텍스트 · 지시 · 시스템 프롬프트)'], ['time', '생성 시작 시각'], ['translation', '번역 모델']];
+export const SHOW_ROWS = [['model', '모델'], ['api', '연결 종류 (openai, vertexai 등)'], ['profile', '연결 프로필'], ['endpoint', '엔드포인트 (커스텀 연결, 켠 뒤에 받은 답부터)'], ['preset', '프리셋'], ['templates', '텍스트 완성 템플릿 (컨텍스트, 지시, 시스템 프롬프트)'], ['time', '생성 시작 시각'], ['translation', '번역 모델']];
 
 /**
  * @param {object} host 실리태번 쪽 도구
@@ -29,7 +34,7 @@ export function createPresetStamp(host) {
     const TRANSLATION_KEY = 'preset_stamp_translation';
     const TRANSLATED_EVENT = 'EXTENSION_LLM_TRANSLATE_DONE';   // 번역을 마치면 나는 신호
     // 알림에 보일 것 (설정에서 켜고 끔)
-    const SHOW_DEFAULTS = Object.freeze({ model: true, api: false, profile: true, preset: true, templates: true, time: false, translation: true });
+    const SHOW_DEFAULTS = Object.freeze({ model: true, api: false, profile: true, endpoint: false, preset: true, templates: true, time: false, translation: true });
     const FALLBACK_DELAY_MS = 1500;        // 생성이 끝난 뒤 '답 받음' 신호가 없었는지 확인할 때까지
     const QUIET_TTL_MS = 10 * 60 * 1000;   // /gen 이 오래 걸려도 뒤따르는 /sendas 가 받을 수 있게
     const REMOVED_TTL_MS = 60 * 1000;      // /cut 바로 뒤 /sendas 만 짝지음
@@ -64,6 +69,14 @@ export function createPresetStamp(host) {
         return id ? (cm.profiles?.find(p => p.id === id)?.name || null) : null;
     }
 
+    /** 커스텀 연결의 사이트 이름만(주소에 든 아이디 · 키 · 뒤 경로는 버림). 커스텀 연결이 아니거나 못 읽는 주소면 '' */
+    function customHost() {
+        const settings = ctx().chatCompletionSettings;
+        if (mainApi() !== 'openai' || settings?.chat_completion_source !== 'custom') return '';
+        const url = String(settings.custom_url ?? '').trim();
+        try { return new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(url) ? url : `http://${url}`).host; } catch { return ''; }
+    }
+
     /** 지금 설정으로 도장 하나 */
     function makeStamp(via) {
         const stamp = { model: '', api: '', preset: null, at: Date.now(), via };
@@ -72,6 +85,8 @@ export function createPresetStamp(host) {
         try { stamp.preset = ctx().getPresetManager()?.getSelectedPresetName() || null; } catch { /* 프리셋 칸 없음 */ }
         const profile = profileName();
         if (profile) stamp.profile = profile;
+        const endpoint = settings().show.endpoint ? customHost() : '';
+        if (endpoint) stamp.endpoint = endpoint;
         if (mainApi() === 'textgenerationwebui') {
             stamp.context = powerUser.context?.preset || null;
             stamp.instruct = powerUser.instruct?.enabled ? (powerUser.instruct.preset || null) : false;
@@ -359,17 +374,36 @@ export function createPresetStamp(host) {
     function showStamp(messageId) {
         const message = ctx().chat?.[Number(messageId)];
         if (!message || message.is_user) return;
-        const show = settings().show;
-        const data = activeData(message);
-        const stamp = stampOf(data);
+        toastStamp(activeData(message), message, titleOf(message, messageId, message.swipe_id ?? 0));
+    }
+
+    /** 알림 제목: 채팅에 없는 답(보관한 답)은 번호가 없어 번호만 뺌 */
+    function titleOf(message, messageId, swipe) {
         const swipes = Array.isArray(message.swipes) ? message.swipes.length : 1;
-        const title = `메시지 #${messageId}${swipes > 1 ? ` (스와이프 ${(message.swipe_id ?? 0) + 1})` : ''} 정보`;
+        return `메시지${messageId >= 0 ? ` #${messageId}` : ''}${swipes > 1 ? ` (스와이프 ${swipe + 1})` : ''} 정보`;
+    }
+
+    /** 채팅 밖에 둔 답의 한 판: 보이는 판이 아니면 도장 · 번역 기록은 swipe_info 에만 있음 */
+    function showSavedStamp(message, swipe) {
+        if (!message || message.is_user) return;
+        const current = swipe === (message.swipe_id ?? 0);
+        const info = Array.isArray(message.swipe_info) ? message.swipe_info[swipe] : null;
+        const data = info?.extra ? info : current ? message : (info ?? {});
+        const messageId = ctx().chat?.indexOf(message) ?? -1;
+        toastStamp(data, current ? message : info, titleOf(message, messageId, swipe));
+    }
+
+    /** data = 도장을 읽을 판, source = 번역 기록을 읽을 판 */
+    function toastStamp(data, source, title) {
+        const show = settings().show;
+        const stamp = stampOf(data);
         const line = (label, value) => `<b>${escapeHtml(label)}:</b> ${escapeHtml(value)}<br>`;
 
         let html = '';
         if (show.model) html += line('모델', stamp?.model || data.extra?.model || '(알 수 없음)');
         if (show.api && (stamp?.api || data.extra?.api)) html += line('연결', stamp?.api || data.extra.api);
         if (show.profile && stamp?.profile) html += line('연결 프로필', stamp.profile);
+        if (show.endpoint && stamp?.endpoint) html += line('엔드포인트', stamp.endpoint);
         if (show.preset) html += line('프리셋', stamp?.preset || '(기록 없음)');
         const textCompletion = show.templates && stamp && ('context' in stamp || 'instruct' in stamp || 'sysprompt' in stamp);
         if (textCompletion) {
@@ -378,7 +412,7 @@ export function createPresetStamp(host) {
             html += line('시스템 프롬프트', offText(stamp.sysprompt));
         }
         if (show.time && stamp?.at) html += line('생성 시작', new Date(stamp.at).toLocaleString('ko-KR'));
-        const translation = show.translation ? translationOf(message) : null;
+        const translation = show.translation ? translationOf(source) : null;
         if (translation) {
             html += line('번역 모델', translation.model);
             if (show.profile && translation.profile) html += line('번역 연결 프로필', translation.profile);
@@ -402,6 +436,7 @@ export function createPresetStamp(host) {
         if (!mes || mes.getAttribute('is_user') === 'true') return;
         showStamp(mes.getAttribute('mesid'));
     }
+    const onSavedStamp = (e) => showSavedStamp(e.detail?.message, e.detail?.swipe);
 
     /** 신호 듣기 · 이름 누르기를 붙임 */
     function attach() {
@@ -435,6 +470,8 @@ export function createPresetStamp(host) {
             chatWatch.observe(chatEl, { childList: true });
         }
         document.addEventListener('click', onNameClick);
+        document.addEventListener(SAVED_STAMP_EVENT, onSavedStamp);
+        document.body.classList.add(STAMP_ON_CLASS);
         attached = true;
     }
 
@@ -444,6 +481,8 @@ export function createPresetStamp(host) {
             const { eventSource } = ctx();
             for (const [ev, fn] of listeners) eventSource.removeListener?.(ev, fn);
             document.removeEventListener('click', onNameClick);
+            document.removeEventListener(SAVED_STAMP_EVENT, onSavedStamp);
+            document.body.classList.remove(STAMP_ON_CLASS);
             chatWatch?.disconnect(); chatWatch = null;
         }
         listeners = []; attached = false;
