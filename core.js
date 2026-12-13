@@ -2,44 +2,59 @@
 // 이 파일은 따로 깔아 쓰는 확장과 묶음 안의 기능이 글자 하나까지 같은 것을 쓴다(한쪽만 고치면 어긋나므로 고친 뒤 다른 쪽에 그대로 복사).
 //   그래서 실리태번 모듈을 직접 불러오지 않는다(폴더 깊이가 달라 경로가 다르다): 쓰는 쪽이 createPresetStamp 에 넘겨준다. 설정 칸 · 켜고 끄기는 쓰는 쪽 몫.
 // 기록: message.extra.preset_stamp 와 swipe_info[n].extra.preset_stamp (실리태번이 스와이프를 오갈 때 extra 를 같이 옮김)
-//   { model, api, preset, profile?, endpoint?, context?, instruct?, sysprompt?, at, via }
+//   { model, api, preset, profile?, endpoint?, context?, instruct?, sysprompt?, toggles_key?, reasoning?, at, via }
+//   toggles_key: 채팅 완성일 때 프롬프트 매니저의 토글 목록 [[identifier, 이름, 1 | 0], …] 의 열쇠. 목록은 chat_metadata.preset_stamp_toggles[열쇠] 에 한 번만
+//     (토글이 수백 개인 프리셋은 목록이 한 판에 20KB 가까이 되어, 같은 상태가 이어지는 답들이 목록 하나를 같이 씀). reasoning: 그때 추론 세기(reasoning_effort)
+//     찍기 전 대기 도장(pendingGen 등)은 목록을 toggles 로 들고 있다가 메시지에 붙일 때 열쇠로 바꿈
 //   via: 'gen' 생성 시작 때 · 'cut' /cut → /sendas 로 옮긴 답(원래 도장 이어받음) · 'quiet' /gen → /sendas
 // 스와이프 · 이어 쓰기가 오류로 끊겨 '답 받음' 신호가 없을 때도 생성이 끝난 뒤 찍음, 새 스와이프는 물려받은 도장을 뗌
 // 생성 중에 채팅을 옮겨 답이 나중에(다른 확장이 대신 받아) 붙어도, 채팅마다 기억한 시작 도장을 생성 시각으로 짝지어 찍음
-// 메시지를 지우면 도장도 같이 사라지고, 분기 채팅에도 따라감 — 따로 정리할 것이 없음.
+// 메시지를 지우면 도장도 같이 사라지고, 분기 채팅에도 따라감. 토글 목록 표만은 남으므로 채팅을 열 때 안 쓰는 목록을 치움(sweepSoon).
 // 번역 정보: 번역을 마치면 나는 신호에 번역 모델이 실려 있으면 그 판에 따로 적어 둠 — extra.preset_stamp_translation { model, api?, profile?, prompt?, at }
 //   생성 도장과는 다른 칸이라 위의 도장 규칙(이어받기 · 떼기)과 얽히지 않음. 번역문(extra.display_text)이 붙어 있는 판에서만 보임
-// 알림에 보일 것은 extension_settings.presetStamp.show
+// 보일 것은 extension_settings.presetStamp.show(이름을 누르면 뜨는 알림)와 .panel(묶음 안 기능의 프리셋 스탬프 패널), 줄 이름은 SHOW_ROWS 하나
+
+import { readToggles, togglesLine, toggleDiff, previousStamp, registerToggles, sweepToggles, stampRows, translationRows } from './preset-stamp-info.js';
 
 /** 채팅 밖에 둔 답(보관한 답 등)을 보여 달라는 신호: detail = { message, swipe: 그 판 번호 } */
 export const SAVED_STAMP_EVENT = 'preset-stamp:show-saved';
 /** 켜져 있는 동안 body 에 붙는 이름: 다른 화면이 답 이름을 누를 수 있게 그릴지 여기서 앎 */
 export const STAMP_ON_CLASS = 'preset-stamp-on';
 
-/** 알림에 보일 정보의 칸 이름과 화면 글(설정 칸을 그릴 때 씀) */
-export const SHOW_ROWS = [['model', '모델'], ['api', '연결 종류 (openai, vertexai 등)'], ['profile', '연결 프로필'], ['endpoint', '엔드포인트 (커스텀 연결, 켠 뒤에 받은 답부터)'], ['preset', '프리셋'], ['templates', '텍스트 완성 템플릿 (컨텍스트, 지시, 시스템 프롬프트)'], ['time', '생성 시작 시각'], ['translation', '번역 모델']];
+/** 보일 정보의 칸 이름과 화면 글(설정 칸을 그릴 때 씀) */
+export const SHOW_ROWS = [
+    ['model', '모델'], ['api', '연결 종류 (openai, vertexai 등)'], ['profile', '연결 프로필'], ['endpoint', '엔드포인트 (커스텀 연결, 켠 뒤에 받은 답부터)'],
+    ['preset', '프리셋'], ['templates', '텍스트 완성 템플릿 (컨텍스트, 지시, 시스템 프롬프트)'], ['time', '생성 시작 시각'],
+    ['duration', '걸린 시간'], ['tokens', '토큰 수'], ['reasoning', '추론 세기'], ['reasoning_time', '추론 시간'],
+    ['toggles', '토글 (켜진 수와 이전 답에서 바뀐 것)'], ['translation', '번역 모델'],
+];
 
 /**
  * @param {object} host 실리태번 쪽 도구
  * @param {() => string} host.getGeneratingModel  @param {() => string} host.getGeneratingApi  @param {() => string} host.mainApi 지금 연결 종류(main_api)
  * @param {() => void} host.saveChatDebounced  @param {object} host.extensionSettings  @param {object} host.powerUser
  * @param {(err: unknown) => void} host.warn 오류를 콘솔에 적는 함수
- * @returns {{ settings: () => object, showStamp: (messageId: number | string) => void, attach: () => void, detach: () => void }}
+ * @param {() => object | null} [host.getPromptManager] 채팅 완성의 프롬프트 매니저(토글을 읽음). 없으면 토글을 적지 않음
+ * @returns {{ settings: () => object, showStamp: (messageId: number | string) => void, answerInfo: (messageId: number | string) => object | null, attach: () => void, detach: () => void }}
  */
 export function createPresetStamp(host) {
-    const { getGeneratingModel, getGeneratingApi, mainApi, saveChatDebounced, extensionSettings, powerUser, warn } = host;
+    const { getGeneratingModel, getGeneratingApi, mainApi, saveChatDebounced, extensionSettings, powerUser, warn, getPromptManager } = host;
 
     const MODULE = 'presetStamp';
     const KEY = 'preset_stamp';
     const TRANSLATION_KEY = 'preset_stamp_translation';
+    const TOGGLES_TABLE = 'preset_stamp_toggles';   // chat_metadata 의 토글 목록 표
     const TRANSLATED_EVENT = 'EXTENSION_LLM_TRANSLATE_DONE';   // 번역을 마치면 나는 신호
     // 알림에 보일 것 (설정에서 켜고 끔)
-    const SHOW_DEFAULTS = Object.freeze({ model: true, api: false, profile: true, endpoint: false, preset: true, templates: true, time: false, translation: true });
+    const SHOW_DEFAULTS = Object.freeze({ model: true, api: false, profile: true, endpoint: false, preset: true, templates: true, time: false, duration: false, tokens: false, reasoning: false, reasoning_time: false, toggles: true, translation: true });
+    // 패널은 자세히 보는 곳이라 처음부터 거의 다 켬. 모델은 연결 프로필로 대신(프로필 없이 받은 답은 모델이 나옴)
+    const PANEL_DEFAULTS = Object.freeze({ model: false, api: false, profile: true, endpoint: true, preset: true, templates: true, time: false, duration: true, tokens: true, reasoning: true, reasoning_time: true, toggles: true, translation: true });
     const FALLBACK_DELAY_MS = 1500;        // 생성이 끝난 뒤 '답 받음' 신호가 없었는지 확인할 때까지
     const QUIET_TTL_MS = 10 * 60 * 1000;   // /gen 이 오래 걸려도 뒤따르는 /sendas 가 받을 수 있게
     const REMOVED_TTL_MS = 60 * 1000;      // /cut 바로 뒤 /sendas 만 짝지음
     const LATE_TTL_MS = 30 * 60 * 1000;    // 채팅을 옮긴 뒤 늦게 붙는 답을 기다리는 시간
     const LATE_MATCH_MS = 5 * 60 * 1000;   // 늦게 붙은 답의 생성 시작 시각이 이 도장 시작에서 이만큼 안이면 같은 생성
+    const SWEEP_DELAY_MS = 3000;           // 채팅을 연 뒤 이만큼 지나 안 쓰는 토글 목록을 치움(여는 동안의 다른 일과 겹치지 않게)
     const REAPPLY_MS = 5000;               // /sendas at= 처럼 신호 뒤 채팅을 다시 읽으면 그 안에 도장을 다시 붙임
     const SLASH_MODEL = 'slash command';   // 실리태번이 /sendas 메시지에 적는 모델 이름
     const ctx = () => SillyTavern.getContext();
@@ -49,13 +64,16 @@ export function createPresetStamp(host) {
     let snapshot = [];        // 메시지 목록 사본(참조만) — /cut 으로 지워진 메시지를 알아내려고
     let removed = [];         // 최근 지워진 AI 메시지 { msg, at }
     const lateByChat = new Map();   // 채팅 id → 그 채팅에서 시작한 생성 도장들 [{ stamp, at }] (채팅을 옮겨도 남김)
+    let sweepTimer = 0;
     let reapply = null;       // 방금 찍은 /sendas 메시지 { send_date, mes, stamp, at } — 채팅을 다시 읽으면 다시 붙임
 
     function settings() {
         if (!extensionSettings[MODULE] || typeof extensionSettings[MODULE] !== 'object') extensionSettings[MODULE] = {};
         const s = extensionSettings[MODULE];
-        if (!s.show || typeof s.show !== 'object') s.show = {};
-        for (const [k, v] of Object.entries(SHOW_DEFAULTS)) if (typeof s.show[k] !== 'boolean') s.show[k] = v;
+        for (const [part, defaults] of [['show', SHOW_DEFAULTS], ['panel', PANEL_DEFAULTS]]) {
+            if (!s[part] || typeof s[part] !== 'object') s[part] = {};
+            for (const [k, v] of Object.entries(defaults)) if (typeof s[part][k] !== 'boolean') s[part][k] = v;
+        }
         return s;
     }
 
@@ -87,12 +105,23 @@ export function createPresetStamp(host) {
         if (profile) stamp.profile = profile;
         const endpoint = settings().show.endpoint ? customHost() : '';
         if (endpoint) stamp.endpoint = endpoint;
+        if (mainApi() === 'openai') addChatCompletion(stamp);
         if (mainApi() === 'textgenerationwebui') {
             stamp.context = powerUser.context?.preset || null;
             stamp.instruct = powerUser.instruct?.enabled ? (powerUser.instruct.preset || null) : false;
             stamp.sysprompt = powerUser.sysprompt?.enabled ? (powerUser.sysprompt.name || null) : false;
         }
         return stamp;
+    }
+
+    /** 채팅 완성만 있는 것: 프롬프트 토글과 추론 세기 */
+    function addChatCompletion(stamp) {
+        try {
+            const pm = getPromptManager?.();
+            if (pm?.activeCharacter) stamp.toggles = readToggles(pm.getPromptOrderForCharacter(pm.activeCharacter), (id) => pm.getPromptById(id));
+        } catch (err) { warn(err); }
+        const effort = ctx().chatCompletionSettings?.reasoning_effort;
+        if (effort) stamp.reasoning = String(effort);
     }
 
     /** 지금 보이는 판(스와이프)의 데이터 */
@@ -107,8 +136,32 @@ export function createPresetStamp(host) {
         return Number.isFinite(t) ? t : 0;
     }
 
+    /** 메시지에 적을 꼴: 토글 목록은 채팅 정보의 표에 두고 열쇠만 */
+    function storable(stamp) {
+        if (!Array.isArray(stamp?.toggles)) return stamp;
+        const meta = ctx().chatMetadata;
+        if (!meta) return stamp;
+        const { toggles, ...rest } = stamp;
+        if (!meta[TOGGLES_TABLE] || typeof meta[TOGGLES_TABLE] !== 'object') meta[TOGGLES_TABLE] = {};
+        return { ...rest, toggles_key: registerToggles(meta[TOGGLES_TABLE], toggles) };
+    }
+
+    /** 도장의 토글 목록(열쇠로 찾음). 없으면 null */
+    function togglesOf(stamp) {
+        if (Array.isArray(stamp?.toggles)) return stamp.toggles;
+        const list = stamp?.toggles_key ? ctx().chatMetadata?.[TOGGLES_TABLE]?.[stamp.toggles_key] : null;
+        return Array.isArray(list) ? list : null;
+    }
+
+    /** 읽는 쪽에 줄 도장: 토글 목록을 풀어 둔 사본 */
+    function withToggles(stamp) {
+        const toggles = togglesOf(stamp);
+        return stamp && toggles ? { ...stamp, toggles } : stamp;
+    }
+
     /** 메시지와 지금 스와이프 둘 다에 도장 */
-    function putStamp(message, stamp) {
+    function putStamp(message, raw) {
+        const stamp = storable(raw);
         message.extra = message.extra || {};
         message.extra[KEY] = stamp;
         const info = Array.isArray(message.swipe_info) ? message.swipe_info[message.swipe_id ?? 0] : null;
@@ -362,19 +415,52 @@ export function createPresetStamp(host) {
         pendingQuiet = null;
         removed = [];
         remember();
+        sweepSoon();
+    }
+
+    /**
+     * 채팅을 열 때 한 번: 표에서 어느 답도 쓰지 않는 토글 목록을 지움
+     * 메시지를 지우는 순간에는 치우지 않는다: /cut 으로 잘라 낸 답이 곧 /sendas 로 다시 들어오면 원래 열쇠를 이어받기 때문.
+     * 같은 까닭으로 잘라 낸 답이 아직 짝을 기다리는 동안(removed)에는 건너뜀
+     */
+    function sweepSoon() {
+        clearTimeout(sweepTimer);
+        const id = chatId();
+        if (!id) return;
+        sweepTimer = setTimeout(() => {
+            if (chatId() !== id || removed.length) return;
+            const meta = ctx().chatMetadata;
+            if (!meta?.[TOGGLES_TABLE]) return;
+            if (!sweepToggles(meta[TOGGLES_TABLE], ctx().chat, KEY)) return;
+            if (!Object.keys(meta[TOGGLES_TABLE]).length) delete meta[TOGGLES_TABLE];
+            ctx().saveMetadataDebounced?.();
+        }, SWEEP_DELAY_MS);
     }
 
     // ---------------- 보여 주기 ----------------
-
-    function offText(v) {
-        return v === false ? '꺼짐' : (v || '(알 수 없음)');
-    }
 
     /** 캐릭터 이름을 누르면: 그 답(지금 스와이프)의 정보를 알림으로 (보일 것은 설정에서) */
     function showStamp(messageId) {
         const message = ctx().chat?.[Number(messageId)];
         if (!message || message.is_user) return;
-        toastStamp(activeData(message), message, titleOf(message, messageId, message.swipe_id ?? 0));
+        const data = activeData(message);
+        toastStamp(data, message, titleOf(message, messageId, message.swipe_id ?? 0), diffOf(Number(messageId), withToggles(stampOf(data))));
+    }
+
+    /** 앞 AI 답과 견준 토글 차이(견줄 수 없으면 null) */
+    function diffOf(messageId, stamp) {
+        if (!stamp?.toggles) return null;
+        return toggleDiff(previousStamp(ctx().chat, messageId, (m) => withToggles(stampOf(activeData(m)))), stamp);
+    }
+
+    /** 프리셋 스탬프 패널에 쓸 값: 그 답(지금 스와이프)의 도장, 번역 기록, 앞 답과의 토글 차이. 사람 메시지거나 없는 번호면 null */
+    function answerInfo(messageId) {
+        const id = Number(messageId);
+        const message = ctx().chat?.[id];
+        if (!message || message.is_user) return null;
+        const data = activeData(message);
+        const stamp = withToggles(stampOf(data));
+        return { id, title: titleOf(message, id, message.swipe_id ?? 0), data, stamp, translation: translationOf(message), diff: diffOf(id, stamp) };
     }
 
     /** 알림 제목: 채팅에 없는 답(보관한 답)은 번호가 없어 번호만 뺌 */
@@ -390,34 +476,21 @@ export function createPresetStamp(host) {
         const info = Array.isArray(message.swipe_info) ? message.swipe_info[swipe] : null;
         const data = info?.extra ? info : current ? message : (info ?? {});
         const messageId = ctx().chat?.indexOf(message) ?? -1;
-        toastStamp(data, current ? message : info, titleOf(message, messageId, swipe));
+        // 토글 목록 표는 채팅마다 따로라, 지금 채팅에 없는 답이면 토글을 찾지 않음(다른 채팅 표의 열쇠일 수 있음)
+        toastStamp(data, current ? message : info, titleOf(message, messageId, swipe), null, messageId >= 0);
     }
 
-    /** data = 도장을 읽을 판, source = 번역 기록을 읽을 판 */
-    function toastStamp(data, source, title) {
+    /** data = 도장을 읽을 판, source = 번역 기록을 읽을 판, diff = 앞 답과의 토글 차이(채팅 밖 답은 없음), inChat = 지금 채팅의 답인지 */
+    function toastStamp(data, source, title, diff = null, inChat = true) {
         const show = settings().show;
-        const stamp = stampOf(data);
+        const stamp = inChat ? withToggles(stampOf(data)) : stampOf(data);
         const line = (label, value) => `<b>${escapeHtml(label)}:</b> ${escapeHtml(value)}<br>`;
 
-        let html = '';
-        if (show.model) html += line('모델', stamp?.model || data.extra?.model || '(알 수 없음)');
-        if (show.api && (stamp?.api || data.extra?.api)) html += line('연결', stamp?.api || data.extra.api);
-        if (show.profile && stamp?.profile) html += line('연결 프로필', stamp.profile);
-        if (show.endpoint && stamp?.endpoint) html += line('엔드포인트', stamp.endpoint);
-        if (show.preset) html += line('프리셋', stamp?.preset || '(기록 없음)');
-        const textCompletion = show.templates && stamp && ('context' in stamp || 'instruct' in stamp || 'sysprompt' in stamp);
-        if (textCompletion) {
-            html += line('컨텍스트 템플릿', offText(stamp.context));
-            html += line('지시 템플릿', offText(stamp.instruct));
-            html += line('시스템 프롬프트', offText(stamp.sysprompt));
-        }
-        if (show.time && stamp?.at) html += line('생성 시작', new Date(stamp.at).toLocaleString('ko-KR'));
-        const translation = show.translation ? translationOf(source) : null;
-        if (translation) {
-            html += line('번역 모델', translation.model);
-            if (show.profile && translation.profile) html += line('번역 연결 프로필', translation.profile);
-            if (translation.prompt) html += line('번역 프롬프트', translation.prompt);
-        }
+        const rows = stampRows(stamp, data, show);
+        if (show.toggles && Array.isArray(stamp?.toggles)) rows.push(['토글', togglesLine(stamp.toggles, diff)]);
+        rows.push(...translationRows(translationOf(source), show));
+        let html = rows.map(([label, value]) => line(label, value)).join('');
+        const textCompletion = show.templates && rows.some(([label]) => label === '컨텍스트 템플릿');
         if (!html) html = '<small>설정에서 보일 정보를 켜 주세요.</small>';
 
         toastr.info(html, title, {
@@ -486,8 +559,9 @@ export function createPresetStamp(host) {
             chatWatch?.disconnect(); chatWatch = null;
         }
         listeners = []; attached = false;
+        clearTimeout(sweepTimer);
         pendingGen = null; pendingQuiet = null; removed = []; snapshot = []; reapply = null;
     }
 
-    return { settings, showStamp, attach, detach };
+    return { settings, showStamp, answerInfo, attach, detach };
 }

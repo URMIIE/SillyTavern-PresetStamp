@@ -1,0 +1,70 @@
+/* PRESET STAMP 머리 글자: Cinzel SemiBold(SIL OFL, Cinzel-OFL.txt)에서 그 글자만 남긴 파일. 이름을 따로 둬서 다른 Cinzel 과 섞이지 않게 */
+@font-face { font-family: 'Preset Stamp Cinzel'; src: url('cinzel-stamp.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+
+/* 프리셋 스탬프 패널(.pst-win, view.js). 색은 실리태번 테마 변수만 써서 밝은 테마와 어두운 테마를 같이 따라간다.
+   바뀐 토글은 옅은 바탕 면으로만 알린다(굵은 띠 없음). 높이는 창이 정하고 안에서 스크롤된다 */
+.pst-win { --pst-fg: var(--SmartThemeBodyColor); --pst-dim: color-mix(in srgb, var(--SmartThemeBodyColor) 62%, transparent);
+    --pst-line: color-mix(in srgb, var(--SmartThemeBodyColor) 14%, transparent);
+    --pst-on: #3e9b4f; --pst-off: #d0574f;
+    --pst-ink: var(--SmartThemeQuoteColor, currentColor); --pst-ink-dim: color-mix(in srgb, var(--pst-ink) 75%, transparent);
+    --pst-bg: var(--SmartThemeBlurTintColor);
+    position: fixed; z-index: 3900; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;
+    background: var(--pst-bg); color: var(--pst-fg); border: 1px solid var(--pst-line); border-radius: 12px;
+    font-family: var(--mainFontFamily, sans-serif); font-size: 14px; }
+@supports (color: rgb(from red r g b)) { .pst-win { --pst-bg: rgb(from var(--SmartThemeBlurTintColor) r g b / 1); } }
+.pst-top { position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-height: 44px; padding: 6px 8px 6px 14px; box-sizing: border-box; border-bottom: 1px solid var(--pst-line); cursor: move; user-select: none; touch-action: none; }
+.pst-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pst-close.menu_button { flex: none; width: 32px; height: 32px; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.pst-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; overscroll-behavior: contain; }
+.pst-sec { margin: 14px 0 6px; font-size: 12px; color: var(--pst-dim); }
+.pst-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; font-size: 13px; }
+.pst-row > span:first-child { flex: none; color: var(--pst-dim); }
+.pst-row > span:last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.pst-sum { margin: 0 0 6px; font-size: 13px; }
+.pst-note { margin: 4px 0 0; font-size: 12px; color: var(--pst-dim); line-height: 1.5; }
+.pst-list { display: flex; flex-direction: column; gap: 2px; }
+.pst-list.pst-changed { margin-bottom: 8px; }
+.pst-tg { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: 8px; font-size: 13px; }
+.pst-tg > i { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; line-height: 1; font-size: 14px; }
+.pst-tg > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pst-tg > em { flex: none; font-style: normal; font-size: 12px; }
+.pst-tg.pst-off { color: var(--pst-dim); }
+.pst-tg.pst-ond { background: color-mix(in srgb, var(--pst-on) 12%, transparent); }
+.pst-tg.pst-ond > em, .pst-tg.pst-ond > i { color: var(--pst-on); }
+.pst-tg.pst-offd { background: color-mix(in srgb, var(--pst-off) 10%, transparent); }
+.pst-tg.pst-offd > span { text-decoration: line-through; }
+.pst-tg.pst-offd > em { color: var(--pst-off); }
+.pst-rz { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
+
+/* 접수 도장 칸: 겹 테두리(바깥 1.5px, 안 1px) 안에 머리와 칸들. 칸 사이 선은 격자 틈(1px)으로 잉크 바탕이 비쳐 보이게.
+   머리 아래는 칸을 나누는 실선 대신 가운데가 진하고 양 끝으로 갈수록 투명해지는 선(사용자: 머리줄 선을 나누지 말고 점점 투명하게) */
+.pst-seal { margin: 12px 0 4px; padding: 2px; border: 1.5px solid var(--pst-ink); border-radius: 6px; }
+.pst-seal-in { border: 1px solid var(--pst-ink); border-radius: 4px; overflow: hidden; }
+.pst-cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; background: var(--pst-ink); }
+.pst-cells > * { background: var(--pst-bg); }
+.pst-seal-head { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 56px; padding: 10px 8px; box-sizing: border-box; text-align: center; color: var(--pst-ink); }
+.pst-seal-word { font-family: 'Preset Stamp Cinzel', serif; font-weight: 600; font-size: 15px; line-height: 1; letter-spacing: .22em; padding-left: .22em; }
+.pst-seal-head > b { font-size: 16px; line-height: 1.2; overflow-wrap: anywhere; }
+.pst-seal-head:not(:last-child)::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--pst-ink) 50%, transparent); }
+.pst-seal-head:not(:last-child) { padding-bottom: 11px; }
+.pst-cell { display: flex; flex-direction: column; justify-content: center; gap: 5px; min-width: 0; min-height: 44px; padding: 6px 8px; box-sizing: border-box; }
+.pst-cell > small { font-size: 11px; line-height: 1; color: var(--pst-ink-dim); }
+.pst-cell > span { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* 메시지 버튼(도장 아이콘)은 메시지 틀에 넣어 모든 메시지에 따라오므로, 사람 메시지에서는 숨김 */
+#chat .mes[is_user="true"] .pst_answer_info { display: none; }
+
+/* 이름 줄 표시 '토글 | n개 바뀜': 도장처럼 두 칸 */
+.pst-chip { --pst-ink: var(--SmartThemeQuoteColor, currentColor); display: inline-flex; align-items: stretch; margin-left: 8px; border: 1px solid var(--pst-ink); border-radius: 4px; font-size: calc(var(--mainFontSize) * .72); line-height: 1.6; opacity: .85; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.pst-chip > span { display: inline-flex; align-items: center; padding: 0 6px; }
+.pst-chip > span:first-child { color: var(--pst-ink); }
+.pst-chip > span + span { border-left: 1px solid var(--pst-ink); font-variant-numeric: tabular-nums; }
+.pst-chip:hover { opacity: 1; }
+
+/* 설정 칸: 줄마다 알림과 패널 체크 칸 */
+.ps-sub { font-size: .85em; font-weight: bold; opacity: .75; margin: 8px 0 4px; }
+.ps-hint { display: block; margin: 0 0 6px; line-height: 1.5; opacity: .75; }
+.ps-grid { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; column-gap: 4px; row-gap: 2px; }
+.ps-grid > .ps-col { justify-self: center; font-size: .8em; opacity: .7; padding-bottom: 2px; }
+.ps-grid > .ps-name { min-height: 30px; display: flex; align-items: center; line-height: 1.35; overflow-wrap: anywhere; }
+.ps-grid > input[type="checkbox"] { justify-self: center; margin: 0; width: 18px; height: 18px; }
