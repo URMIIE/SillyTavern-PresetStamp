@@ -1,7 +1,7 @@
 // 프리셋 스탬프 패널: 그 답(지금 스와이프)을 만든 연결 프로필, 프리셋, 걸린 시간, 토큰, 추론, 토글, 번역을 한 곳에. 보일 줄은 설정의 패널 칸을 따름.
 // 생성 정보는 접수 도장처럼 겹 테두리 칸 하나(머리에 PRESET STAMP 와 프리셋 이름, 아래 칸칸이 값). 잉크는 테마 인용색.
 // 뒤를 어둡게 하지 않는 떠 있는 창(제목줄을 끌어 옮기고, 오른쪽 아래 모서리로 크기, 자리는 PC 와 휴대폰 따로 기억).
-// 휴대폰도 같은 떠 있는 창(사용자: 아래에서 올라오는 창 말고 컴처럼). 처음엔 누른 메시지 바로 아래에 뜬다.
+// 휴대폰도 같은 떠 있는 창(아래에서 올라오는 창이 아니라 PC 처럼). 처음엔 누른 메시지 바로 아래에 뜬다.
 // 창은 하나만: 다른 답을 열면 내용만 바뀐다. 글은 모두 esc 로 넣는다(프롬프트 이름에 HTML 이 들어 있어도 그리지 않게).
 import { dragWith, fit, bucket } from './window-drag.js';
 import { togglesLine, NO_DIFF_NOTE, stampRows, translationRows } from './preset-stamp-info.js';
@@ -25,6 +25,7 @@ const MIN = { w: 260, h: 240 };
 const SIZE = { w: 340, h: 480 };
 
 let win = null, shownId = null, offFrame = null, anchor = null;
+let onMatch = null;   // 맞추기 버튼을 누르면 부를 것(지금 보이는 답의 것)
 
 function savedPos() { return readStore(POS_KEY, {})?.[bucket()] || {}; }
 function remember(patch) {
@@ -43,7 +44,13 @@ function toggleItem(name, enabled, change) {
     return `<div class="${cls}"><i class="fa-regular ${icon}" aria-hidden="true"></i><span>${esc(name)}</span>${tag}</div>`;
 }
 
-function toggleSection(info) {
+/** 지금 설정이 그 답 때와 다르면 무엇이 다른지와 그 답 때로 맞추는 버튼. match = { text, label }(없으면 줄 없음) */
+function matchLine(match) {
+    if (!match?.label) return '';
+    return `<div class="pst-match"><span>${esc(match.text)}</span><button type="button" class="pst-same menu_button">${esc(match.label)}</button></div>`;
+}
+
+function toggleSection(info, match) {
     const toggles = info.stamp?.toggles;
     if (!Array.isArray(toggles)) return '<div class="pst-sec">토글</div><p class="pst-note">토글 기록이 없어요. 채팅 완성으로 새로 받은 답부터 적혀요.</p>';
     const diff = info.diff;
@@ -52,6 +59,7 @@ function toggleSection(info) {
     const removed = diff ? diff.removed.map(name => toggleItem(name, 0, 'off')) : [];
     const all = toggles.filter(t => !diff?.ids.has(t[0])).map(t => toggleItem(t[1], t[2], ''));
     return `<div class="pst-sec">토글</div><p class="pst-sum">${esc(togglesLine(toggles, diff))}</p>${diff ? '' : `<p class="pst-note">${esc(NO_DIFF_NOTE)}</p>`}`
+        + matchLine(match?.all ? null : match)
         + (changed.length + removed.length ? `<div class="pst-list pst-changed">${changed.join('')}${removed.join('')}</div>` : '')
         + `<div class="pst-list">${all.join('')}</div>`;
 }
@@ -108,10 +116,12 @@ function sealHtml(info, flags) {
 const section = (title, html) => (html ? `<div class="pst-sec">${esc(title)}</div>${html}` : '');
 
 /** flags = 설정의 패널 쪽 켜고 끈 값(extension_settings.presetStamp.panel) */
-function bodyHtml(info, flags) {
+function bodyHtml(info, flags, match) {
     if (!info.stamp && !info.data?.extra?.model) return '<p class="pst-note">이 답은 기록이 없어요. 프리셋 스탬프를 켠 뒤 받은 답부터 보여요.</p>';
+    // 연결 프로필이나 프리셋까지 다르면 맞추기 줄을 도장 바로 아래에(토글만 다르면 토글 목록 위 원래 자리)
     const html = sealHtml(info, flags)
-        + (flags.toggles ? toggleSection(info) : '')
+        + matchLine(match?.all ? match : null) + (match?.note ? `<p class="pst-note">${esc(match.note)}</p>` : '')
+        + (flags.toggles ? toggleSection(info, match) : '')
         + section('번역', rowsHtml(translationRows(info.translation, flags)));
     return html || '<p class="pst-note">설정의 \u2018메시지에 보일 것\u2019에서 패널 칸을 켜 주세요.</p>';
 }
@@ -163,16 +173,19 @@ function onKey(e) { if (e.key === 'Escape' && win?.contains(document.activeEleme
 function frame() {
     win.addEventListener('pointerdown', onPointerDown);
     win.querySelector('.pst-close').addEventListener('click', close);
+    win.addEventListener('click', (e) => { if (e.target.closest('.pst-same')) onMatch?.(); });
     addEventListener('resize', place);
     document.addEventListener('keydown', onKey);
     place();
     return () => { removeEventListener('resize', place); document.removeEventListener('keydown', onKey); };
 }
 
-/** info = 프리셋 스탬프 속 파일의 answerInfo(id), flags = 패널에 보일 것, from = 누른 메시지(처음 뜰 자리).
+/** info = 프리셋 스탬프 속 파일의 answerInfo(id), flags = 패널에 보일 것, from = 누른 메시지(처음 뜰 자리),
+ *  match = 지금 설정이 그 답 때와 다를 때 { text 다른 것, label 버튼 이름, run 그 답 때로 맞추기, all 프로필이나 프리셋도 다름, note 맞출 수 없는 까닭 }(같으면 null).
  *  창이 없으면 만들고, 있으면 내용만 바꿈(자리는 그대로) */
-export function open(info, flags, from = null) {
+export function open(info, flags, from = null, match = null) {
     if (!info) return;
+    onMatch = match?.run ?? null;
     if (!win) {
         anchor = from?.getBoundingClientRect?.() || null;
         win = document.createElement('div');
@@ -189,7 +202,7 @@ export function open(info, flags, from = null) {
     win.querySelector('.pst-title').textContent = info.title;
     const body = win.querySelector('.pst-body');
     const top = body.scrollTop;
-    body.innerHTML = bodyHtml(info, flags);
+    body.innerHTML = bodyHtml(info, flags, match);
     // 같은 답을 다시 그릴 때(스와이프 뒤 등)는 읽던 자리 그대로, 다른 답이면 맨 위부터
     body.scrollTop = sameAnswer ? top : 0;
 }
@@ -201,5 +214,5 @@ export function close() {
     if (!win) return;
     offFrame?.(); offFrame = null;
     win.remove();
-    win = null; shownId = null;
+    win = null; shownId = null; onMatch = null;
 }

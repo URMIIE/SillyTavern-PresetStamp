@@ -22,6 +22,10 @@
 .pst-row > span:last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pst-sum { margin: 0 0 6px; font-size: 13px; }
 .pst-note { margin: 4px 0 0; font-size: 12px; color: var(--pst-dim); line-height: 1.5; }
+/* 지금 토글이 그 답 때와 다를 때만 보이는 줄: 왼쪽에 다른 수, 오른쪽에 '같은 토글로' 버튼 */
+.pst-match { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin: 8px 0; font-size: 13px; }
+.pst-match > span { min-width: 0; color: var(--pst-dim); }
+.pst-same.menu_button { flex: none; width: auto; height: 32px; margin: 0; padding: 0 12px; display: inline-flex; align-items: center; justify-content: center; line-height: 1; font-size: 13px; white-space: nowrap; }
 .pst-list { display: flex; flex-direction: column; gap: 2px; }
 .pst-list.pst-changed { margin-bottom: 8px; }
 .pst-tg { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: 8px; font-size: 13px; }
@@ -37,7 +41,7 @@
 .pst-rz { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
 
 /* 접수 도장 칸: 겹 테두리(바깥 1.5px, 안 1px) 안에 머리와 칸들. 칸 사이 선은 격자 틈(1px)으로 잉크 바탕이 비쳐 보이게.
-   머리 아래는 칸을 나누는 실선 대신 가운데가 진하고 양 끝으로 갈수록 투명해지는 선(사용자: 머리줄 선을 나누지 말고 점점 투명하게) */
+   머리 아래는 칸을 나누는 실선 대신 가운데가 진하고 양 끝으로 갈수록 투명해지는 선 */
 .pst-seal { margin: 12px 0 4px; padding: 2px; border: 1.5px solid var(--pst-ink); border-radius: 6px; }
 .pst-seal-in { border: 1px solid var(--pst-ink); border-radius: 4px; overflow: hidden; }
 .pst-cells { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; background: var(--pst-ink); }

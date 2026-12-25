@@ -65,6 +65,23 @@ export function toggleDiff(prevStamp, stamp) {
 }
 
 /**
+ * 그 답의 토글 가운데 지금 토글과 켜짐이 다른 것: [[identifier, 이름, 그 답 때 값 1 | 0], …] (지금 프리셋에 놓인 순서)
+ * 지금 프리셋에 없는 토글(그 뒤에 지운 것)과 그 답에 기록이 없는 토글(그 뒤에 만든 것)은 맞출 값이 없어 뺀다
+ * @param {[string, string, 0 | 1][]} stampToggles 그 답의 토글  @param {[string, string, 0 | 1][]} nowToggles 지금 토글
+ */
+export function togglesToMatch(stampToggles, nowToggles) {
+    if (!Array.isArray(stampToggles) || !Array.isArray(nowToggles)) return [];
+    const then = new Map(stampToggles.map(t => [t[0], t[2] ? 1 : 0]));
+    const list = [];
+    for (const [id, name, enabled] of nowToggles) {
+        if (!then.has(id)) continue;
+        const want = then.get(id);
+        if (want !== (enabled ? 1 : 0)) list.push([id, name, want]);
+    }
+    return list;
+}
+
+/**
  * index 번 메시지 바로 앞의 AI 답 하나(사람, 시스템 메시지는 건너뜀)의 도장. 앞 AI 답이 없으면 null
  * @param {object[]} chat @param {number} index @param {(message: object) => object | null} stampOfMessage 그 메시지의 지금 판 도장
  */
